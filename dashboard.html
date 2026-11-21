@@ -201,7 +201,7 @@
     </div>
 
     <div class="balance-box">
-      <small id="balanceLabel">DEMO BALANCE</small>
+      <small id="balanceLabel" title="In REAL mode, this total includes genuine funds and non-withdrawable test funds.">DEMO BALANCE</small>
       <strong id="balance">$10,000.00</strong>
     </div>
 
@@ -805,11 +805,23 @@ document.addEventListener("DOMContentLoaded", () => {
     const sessionLossesValue = Math.max(0, Number(sessionState.sessionLosses ?? 0) || 0);
     const sessionTradesValue = Math.max(0, Number(sessionState.sessionTrades ?? (sessionWinsValue + sessionLossesValue)) || 0);
 
-    if (balanceEl) balanceEl.textContent = accountMode === "real"
-      ? (realBalanceLoadStatus === "error" ? "Unavailable" : (realBalance === null ? "Loading…" : money(realBalance)))
-      : money(balance);
+    if (balanceEl) {
+      if (accountMode === "real") {
+        const bothWalletsLoaded =
+          realBalanceLoadStatus === "loaded" &&
+          sandboxBalanceLoadStatus === "loaded" &&
+          realBalance !== null &&
+          sandboxBalance !== null;
+        balanceEl.textContent =
+          realBalanceLoadStatus === "error" || sandboxBalanceLoadStatus === "error"
+            ? "Unavailable"
+            : (bothWalletsLoaded ? money(realBalance + sandboxBalance) : "Loading…");
+      } else {
+        balanceEl.textContent = money(balance);
+      }
+    }
     const balanceLabel = $("#balanceLabel");
-    if (balanceLabel) balanceLabel.textContent = accountMode === "real" ? "REAL BALANCE" : "DEMO BALANCE";
+    if (balanceLabel) balanceLabel.textContent = accountMode === "real" ? "REAL + TEST FUNDS" : "DEMO BALANCE";
     const demoModeButton = $("#accountModeDemo");
     const realModeButton = $("#accountModeReal");
     const resetDemoBalanceButton = $("#resetDemoBalance");
@@ -820,7 +832,7 @@ document.addEventListener("DOMContentLoaded", () => {
     realModeButton?.setAttribute("aria-pressed", String(accountMode === "real"));
     const modeNotice = $("#accountModeNotice");
     if (modeNotice) modeNotice.textContent = accountMode === "real"
-      ? "Test funds are used first when they cover the full stake. If they cannot, a trade may reserve the stake from your displayed REAL BALANCE; real-funded trades settle back to that same balance."
+      ? "Displayed balance includes your genuine real-money balance plus admin-granted test funds. Test funds are non-withdrawable and are used first for eligible trades. Deposits and withdrawals use genuine real money only."
       : "Demo trading is simulated and uses your separate demo balance. Real-money deposits and withdrawals use a separate ledger.";
     if (stakeEl) stakeEl.textContent = money(stake);
     if (pnlElement) {
@@ -1058,15 +1070,19 @@ document.addEventListener("DOMContentLoaded", () => {
     if (withdrawModal?.classList.contains("open")) loadWithdrawBalance();
   }, 15000);
 
-  // This wallet is only for sandbox stake checks. It is never rendered as the account balance.
+  // Test funds remain in their own non-withdrawable wallet, but are included
+  // in the combined Real + Test Funds amount shown in the dashboard header.
   async function refreshSandboxBalance() {
     const token = localStorage.getItem("tradezoraAuthToken") || localStorage.getItem("session_token") || localStorage.getItem("sessionToken");
     if (!token) {
       sandboxBalance = null;
       sandboxBalanceLoadStatus = "error";
+      renderBalance();
       return;
     }
     try {
+      sandboxBalanceLoadStatus = "loading";
+      renderBalance();
       const data = await paymentApi("/api/real-test-funds");
       const parsed = Number(data.balance);
       if (data.sandbox_only !== true || !Number.isFinite(parsed) || parsed < 0) {
@@ -1074,9 +1090,11 @@ document.addEventListener("DOMContentLoaded", () => {
       }
       sandboxBalance = parsed;
       sandboxBalanceLoadStatus = "loaded";
+      renderBalance();
     } catch (error) {
       sandboxBalance = null;
       sandboxBalanceLoadStatus = "error";
+      renderBalance();
       console.warn("Sandbox trading wallet could not be loaded:", error.message);
     }
   }
@@ -1098,7 +1116,7 @@ document.addEventListener("DOMContentLoaded", () => {
     renderBalance();
     renderLists();
     if (accountMode === "real") {
-      toast("REAL BALANCE selected. Trades use test funds first, then real balance if test funds cannot cover the stake.");
+      toast("REAL account selected. Header shows real balance plus test funds; deposits and withdrawals use genuine funds only.");
       refreshActiveRealBalance();
       refreshSandboxBalance();
     } else {
