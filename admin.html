@@ -52,9 +52,9 @@
 <section class="section" id="deposits"><div class="head"><h2>Deposits</h2><span>Transaction control</span></div><div class="empty"><strong>No live deposit processor is connected.</strong>Deposit requests and transaction statuses will populate this section after payment infrastructure is implemented.</div></section>
 <section class="section" id="withdrawals">
   <div class="head"><h2>Withdrawals</h2><button class="refresh" id="refreshWithdrawals">Refresh</button></div>
-  <div class="notice" style="margin-bottom:12px"><strong>IntaSend payouts:</strong> Approve &amp; send starts an M-Pesa B2C payout from the configured IntaSend wallet. With a test key, IntaSend uses its sandbox recipient and TradeZora restores the held balance after verified test completion. With a live key, real money is sent. Do not enable payouts until the correct environment and provider wallet are ready.</div>
+  <div class="notice" style="margin-bottom:12px"><strong>ZetuPay M-Pesa payouts:</strong> Approve &amp; send submits the reserved withdrawal to your funded ZetuPay B2C wallet. The customer receives the requested KES amount; ZetuPay's payout fee is charged separately to the B2C wallet. A withdrawal is marked completed only after the signed ZetuPay payout callback confirms payment. Keep live payouts disabled until the first small test is ready.</div>
   <select id="withdrawalStatusFilter" class="search" style="margin-bottom:12px">
-    <option value="">All statuses</option><option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
+    <option value="">All statuses</option><option value="pending">Pending review</option><option value="initiating">Initiating</option><option value="processing">Processing</option><option value="payout_review">Needs reconciliation</option><option value="completed">Completed</option><option value="rejected">Rejected / refunded</option>
   </select>
   <div id="withdrawalsMessage" class="empty"><strong>Loading withdrawals…</strong></div>
   <div id="withdrawalsList" class="kyc-list"></div>
@@ -561,22 +561,22 @@ async function loadWithdrawals(){
     list.innerHTML=rows.map(w=>{
       const state=String(w.status||"unknown").toLowerCase();
       const amount=Number(w.amount||0).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+      const kesAmount=Number(w.kes_amount||0).toLocaleString(undefined,{maximumFractionDigits:0});
       const actions=state==="pending"
-        ? `<div class="kyc-actions"><button class="approve-kyc" data-withdrawal-send="${Number(w.id)}">Approve &amp; send via IntaSend</button><button class="reject-kyc" data-withdrawal-reject="${Number(w.id)}">Reject &amp; refund</button></div>`
-        : (["initiating","processing","payout_review"].includes(state) && w.intasend_tracking_id
-          ? `<div class="kyc-actions"><button class="refresh" data-withdrawal-refresh="${Number(w.id)}">Refresh IntaSend status</button></div>`
-          : "");
+        ? `<div class="kyc-actions"><button class="approve-kyc" data-withdrawal-send="${Number(w.id)}">Approve &amp; send via ZetuPay</button><button class="reject-kyc" data-withdrawal-reject="${Number(w.id)}">Reject &amp; refund</button></div>`
+        : "";
       return `<article class="kyc-card">
         <div class="kyc-card-head"><div><h3>Withdrawal #${escapeHtml(w.id)}</h3><div class="email">${escapeHtml(w.user_name||"User")} · ${escapeHtml(w.user_email||"")}</div></div><span class="kyc-badge ${escapeHtml(state)}">${escapeHtml(state.toUpperCase())}</span></div>
         <div class="kyc-details">
           <div class="kyc-detail"><small>Requested amount</small><span>$${amount} ${escapeHtml(w.currency||"USD")}</span></div>
+          <div class="kyc-detail"><small>Estimated M-Pesa payout</small><span>KSh ${kesAmount}</span></div>
           <div class="kyc-detail"><small>Withdrawal method</small><span>${escapeHtml(w.destination_type||"—")}</span></div>
           <div class="kyc-detail"><small>Phone number</small><span>${escapeHtml(w.phone_number||"—")}</span></div>
           <div class="kyc-detail"><small>Created</small><span>${escapeHtml(formatKycDate(w.created_at))}</span></div>
           <div class="kyc-detail"><small>Reviewed</small><span>${escapeHtml(formatKycDate(w.reviewed_at))}</span></div>
-          <div class="kyc-detail"><small>Provider reference</small><span>${escapeHtml(w.provider_reference||"—")}</span></div>
-          <div class="kyc-detail"><small>IntaSend status</small><span>${escapeHtml(w.intasend_status||"—")}${w.intasend_env?` · ${escapeHtml(w.intasend_env)}`:""}</span></div>
-          <div class="kyc-detail"><small>Tracking ID</small><span>${escapeHtml(w.intasend_tracking_id||"—")}</span></div>
+          <div class="kyc-detail"><small>ZetuPay status</small><span>${escapeHtml(w.zetupay_status||"—")}</span></div>
+          <div class="kyc-detail"><small>ZetuPay payout ID</small><span>${escapeHtml(w.zetupay_payout_id||"—")}</span></div>
+          <div class="kyc-detail"><small>M-Pesa receipt / reference</small><span>${escapeHtml(w.provider_reference||"—")}</span></div>
         </div>
         ${w.review_note?`<div class="kyc-notes"><strong>Review note:</strong> ${escapeHtml(w.review_note)}</div>`:""}
         ${actions}
@@ -589,58 +589,41 @@ async function loadWithdrawals(){
 }
 async function sendWithdrawal(id){
   const token=localStorage.getItem("tradezoraAuthToken");
-  const warning="Start an IntaSend M-Pesa B2C payout for this withdrawal?\n\nThe configured IntaSend key determines sandbox vs live. Sandbox payouts use IntaSend's test recipient and the reserved balance is restored after verified test completion. Live payouts send real money. Continue only if the Render key and INTASEND_PAYOUTS_ENABLED setting are correct.";
+  const warning="Approve and send this withdrawal through your ZetuPay production B2C wallet?\n\nZetuPay will send the shown KES amount to the customer's M-Pesa number. Its payout fee is charged separately to your ZetuPay B2C balance. Once submitted, do not retry manually; wait for the signed callback or reconcile the payout in ZetuPay. Continue only when live payouts are enabled and the recipient details are correct.";
   if(!confirm(warning))return;
   const button=document.querySelector(`[data-withdrawal-send="${id}"]`);
-  if(button){button.disabled=true;button.textContent="Starting payout…";}
+  if(button){button.disabled=true;button.textContent="Submitting to ZetuPay…";}
   try{
-    const r=await fetch(`${API_BASE}/api/admin/withdrawals/${encodeURIComponent(id)}/intasend-payout`,{
+    const r=await fetch(`${API_BASE}/api/admin/withdrawals/${encodeURIComponent(id)}/zetupay-payout`,{
       method:"POST",headers:{Authorization:`Bearer ${token}`,Accept:"application/json"}
     });
     const data=await r.json().catch(()=>({}));
-    if(!r.ok||!data.success)throw new Error(data.error||`Could not start IntaSend payout (HTTP ${r.status}).`);
-    alert(data.message||"IntaSend payout started. Refresh status to confirm settlement.");
+    if(!r.ok||!data.success)throw new Error(data.error||`Could not start ZetuPay payout (HTTP ${r.status}).`);
+    alert(data.message||"ZetuPay payout submitted. The withdrawal will complete after the verified payout callback.");
     await loadWithdrawals();await loadStats();
   }catch(e){
-    alert(e.message||"Could not start payout.");
-    if(button){button.disabled=false;button.textContent="Approve & send via IntaSend";}
+    alert(e.message||"Could not start ZetuPay payout.");
+    if(button){button.disabled=false;button.textContent="Approve & send via ZetuPay";}
     await loadWithdrawals();
-  }
-}
-async function refreshIntaSendWithdrawal(id){
-  const token=localStorage.getItem("tradezoraAuthToken");
-  const button=document.querySelector(`[data-withdrawal-refresh="${id}"]`);
-  if(button){button.disabled=true;button.textContent="Checking…";}
-  try{
-    const r=await fetch(`${API_BASE}/api/admin/withdrawals/${encodeURIComponent(id)}/intasend-refresh`,{
-      method:"POST",headers:{Authorization:`Bearer ${token}`,Accept:"application/json"}
-    });
-    const data=await r.json().catch(()=>({}));
-    if(!r.ok||!data.success)throw new Error(data.error||`Could not refresh payout (HTTP ${r.status}).`);
-    alert(data.message||"Payout status refreshed.");
-    await loadWithdrawals();await loadStats();
-  }catch(e){
-    alert(e.message||"Could not refresh payout status.");
-    if(button){button.disabled=false;button.textContent="Refresh IntaSend status";}
   }
 }
 async function rejectWithdrawal(id){
   const token=localStorage.getItem("tradezoraAuthToken");
-  const note=prompt("Reason for rejection (this should refund the reserved amount):","Sandbox test only — no payout made; refund reserved amount.");
+  const note=prompt("Reason for rejection (the reserved real-balance amount will be refunded):","Withdrawal rejected after admin review.");
   if(note===null)return;
   if(!note.trim()){alert("A review note is required.");return;}
-  if(!confirm("Reject this withdrawal and request the backend to refund its reserved amount? Do not use this for a payout that was actually sent."))return;
+  if(!confirm("Reject this withdrawal and refund the reserved amount? Do not use this for a payout that has already been submitted to ZetuPay."))return;
   const button=document.querySelector(`[data-withdrawal-reject="${id}"]`);
   if(button){button.disabled=true;button.textContent="Processing…";}
   try{
     const r=await fetch(`${API_BASE}/api/admin/withdrawals/${encodeURIComponent(id)}/review`,{
       method:"PATCH",
       headers:{"Content-Type":"application/json",Authorization:`Bearer ${token}`,Accept:"application/json"},
-      body:JSON.stringify({status:"rejected",review_note:note.trim()})
+      body:JSON.stringify({status:"rejected",note:note.trim()})
     });
     const data=await r.json().catch(()=>({}));
     if(!r.ok||!data.success)throw new Error(data.error||`Could not reject withdrawal (HTTP ${r.status}).`);
-    alert("Withdrawal rejected. Check the returned balance and withdrawal status before reversing any test credit.");
+    alert("Withdrawal rejected and the reserved amount was refunded. Check its status and the real-balance ledger.");
     await loadWithdrawals();await loadStats();
   }catch(e){
     alert(e.message||"Could not reject withdrawal.");
@@ -650,8 +633,6 @@ async function rejectWithdrawal(id){
 $("#withdrawalsList").addEventListener("click",event=>{
   const send=event.target.closest("button[data-withdrawal-send]");
   if(send){sendWithdrawal(send.dataset.withdrawalSend);return;}
-  const refresh=event.target.closest("button[data-withdrawal-refresh]");
-  if(refresh){refreshIntaSendWithdrawal(refresh.dataset.withdrawalRefresh);return;}
   const reject=event.target.closest("button[data-withdrawal-reject]");
   if(reject)rejectWithdrawal(reject.dataset.withdrawalReject);
 });
