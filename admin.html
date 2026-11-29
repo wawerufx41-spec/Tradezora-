@@ -575,6 +575,8 @@ async function loadWithdrawals(){
           <div class="kyc-detail"><small>Created</small><span>${escapeHtml(formatKycDate(w.created_at))}</span></div>
           <div class="kyc-detail"><small>Reviewed</small><span>${escapeHtml(formatKycDate(w.reviewed_at))}</span></div>
           <div class="kyc-detail"><small>ZetuPay status</small><span>${escapeHtml(w.zetupay_status||"—")}</span></div>
+          <div class="kyc-detail"><small>Payout requested</small><span>${escapeHtml(formatKycDate(w.payout_requested_at))}</span></div>
+          <div class="kyc-detail"><small>Our payout reference</small><span>${escapeHtml(w.zetupay_identifier||"—")}</span></div>
           <div class="kyc-detail"><small>ZetuPay payout ID</small><span>${escapeHtml(w.zetupay_payout_id||"—")}</span></div>
           <div class="kyc-detail"><small>M-Pesa receipt / reference</small><span>${escapeHtml(w.provider_reference||"—")}</span></div>
         </div>
