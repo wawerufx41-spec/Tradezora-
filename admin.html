@@ -49,7 +49,13 @@
 <section class="section active" id="overview"><div class="head"><h2>Overview</h2><button class="refresh" id="refreshBtn">Refresh</button></div><div class="profile"><div class="avatar" id="avatar">D</div><div><strong id="adminName">Checking admin session…</strong><small id="adminEmail">—</small></div></div><div class="grid" style="margin-top:12px"><button class="action" data-target="users"><b>👥 Users</b><span>View registered accounts, status and account information.</span></button><button class="action" data-target="kyc"><b>🪪 KYC</b><span>Review verification records when the KYC system is connected.</span></button><button class="action" data-target="deposits"><b>↓ Deposits</b><span>Monitor deposit requests and transaction records.</span></button><button class="action" data-target="withdrawals"><b>↑ Withdrawals</b><span>Monitor withdrawal requests and their status.</span></button><button class="action" data-target="trades"><b>📈 Trades</b><span>Review demo trade activity, outcomes and P/L.</span></button><button class="action" data-target="ledger"><b>▤ Ledger</b><span>Track balance movements and audit records.</span></button><button class="action" data-target="settings"><b>⚙ Settings</b><span>Platform controls and administrative configuration.</span></button></div><div id="sessionStatus" class="status"></div></section>
 <section class="section" id="users"><div class="head"><h2>Users</h2><button class="refresh" id="refreshUsers">Refresh</button></div><input id="userSearch" class="search" placeholder="Search by name or email…"><div id="usersMessage" class="empty"><strong>Loading users…</strong></div><div id="usersList" class="kyc-list"></div></section>
 <section class="section" id="kyc"><div class="head"><h2>KYC Applications</h2><button class="refresh" id="refreshKyc">Refresh</button></div><div class="kyc-tools"><select id="kycStatusFilter" class="search"><option value="">All statuses</option><option value="pending">Pending review</option><option value="initiating">Initiating</option><option value="processing">Processing</option><option value="payout_review">Needs reconciliation</option><option value="completed">Completed</option><option value="sandbox_completed">Sandbox completed</option><option value="failed">Failed/refunded</option><option value="approved">Legacy approved</option><option value="rejected">Rejected</option></select><input id="kycSearch" class="search" placeholder="Search name or email…"><button class="refresh" id="searchKyc">Search</button></div><div id="kycMessage" class="empty"><strong>Loading identity applications…</strong>Only owner-admin accounts can review applications.</div><div id="kycList" class="kyc-list"></div></section>
-<section class="section" id="deposits"><div class="head"><h2>Deposits</h2><span>Transaction control</span></div><div class="empty"><strong>No live deposit processor is connected.</strong>Deposit requests and transaction statuses will populate this section after payment infrastructure is implemented.</div></section>
+<section class="section" id="deposits">
+  <div class="head"><h2>Deposits</h2><button class="refresh" id="refreshDeposits">Refresh</button></div>
+  <div class="notice" style="margin-bottom:12px"><strong>Confirmed deposits only:</strong> This list reads successful real-money deposits recorded in the wallet ledger. Payments still pending review or not credited are not shown here.</div>
+  <input id="depositSearch" class="search" placeholder="Search by user, email, deposit ID or M-Pesa receipt…">
+  <div id="depositsMessage" class="empty"><strong>Loading confirmed deposits…</strong></div>
+  <div id="depositsList" class="kyc-list"></div>
+</section>
 <section class="section" id="withdrawals">
   <div class="head"><h2>Withdrawals</h2><button class="refresh" id="refreshWithdrawals">Refresh</button></div>
   <div class="notice" style="margin-bottom:12px"><strong>ZetuPay M-Pesa payouts:</strong> Approve &amp; send submits the reserved withdrawal to your funded ZetuPay B2C wallet. The customer receives the requested KES amount; ZetuPay's payout fee is charged separately to the B2C wallet. A withdrawal is marked completed only after the signed ZetuPay payout callback confirms payment. Keep live payouts disabled until the first small test is ready.</div>
@@ -542,6 +548,56 @@ async function loadTrades(){
 }
 $("#refreshTrades").addEventListener("click",loadTrades);
 
+async function loadDeposits(){
+  const token=getAuthToken();
+  if(!token){location.href="auth.html";return;}
+  const message=$("#depositsMessage"),list=$("#depositsList");
+  if(!message||!list)return;
+  message.style.display="block";message.innerHTML="<strong>Loading confirmed deposits…</strong>";list.innerHTML="";
+  try{
+    // The existing owner-only wallet ledger already records each credited deposit.
+    // Reuse it so this admin screen needs no changes to the live Daraja payment flow.
+    const r=await fetch(`${API_BASE}/api/admin/ledger?limit=200`,{
+      headers:{Authorization:`Bearer ${token}`,Accept:"application/json"},cache:"no-store"
+    });
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok||!data.success)throw new Error(data.error||`Could not load deposit records (HTTP ${r.status}).`);
+    const rows=(Array.isArray(data.ledger)?data.ledger:[]).filter(row=>String(row.type||"").toLowerCase()==="deposit");
+    const search=$("#depositSearch").value.trim().toLowerCase();
+    const filtered=rows.filter(row=>`${row.id??""} ${row.reference_id??""} ${row.user_id??""} ${row.user_name||""} ${row.user_email||""} ${row.description||""}`.toLowerCase().includes(search));
+    if(!filtered.length){
+      message.innerHTML=rows.length
+        ? "<strong>No credited deposits match that search.</strong>Try the user's email, M-Pesa receipt or deposit ID."
+        : "<strong>No confirmed deposits found.</strong>Successful credits will appear here after they are recorded in the real-money ledger.";
+      return;
+    }
+    message.innerHTML=`<strong>${filtered.length.toLocaleString()} confirmed deposit(s) shown.</strong> This is a read-only view of credited real-money transactions.`;
+    list.innerHTML=filtered.map(row=>{
+      const depositId=row.reference_id==null?row.id:row.reference_id;
+      const amount=walletMoney(row.amount);
+      const who=`${escapeHtml(row.user_name||"User")} · ${escapeHtml(row.user_email||"")}`;
+      return `<article class="kyc-card">
+        <div class="kyc-card-head"><div><h3>Deposit #${escapeHtml(depositId)}</h3><div class="email">${who}</div></div><span class="kyc-badge approved">CREDITED</span></div>
+        <div class="kyc-details">
+          <div class="kyc-detail"><small>Amount credited</small><span>${escapeHtml(amount)}</span></div>
+          <div class="kyc-detail"><small>Wallet ledger ID</small><span>#${escapeHtml(row.id??"—")}</span></div>
+          <div class="kyc-detail"><small>User account ID</small><span>#${escapeHtml(row.user_id??"—")}</span></div>
+          <div class="kyc-detail"><small>Date credited</small><span>${escapeHtml(formatKycDate(row.created_at))}</span></div>
+          <div class="kyc-detail"><small>Balance before</small><span>${row.balance_before==null?"—":escapeHtml(walletMoney(row.balance_before))}</span></div>
+          <div class="kyc-detail"><small>Balance after</small><span>${row.balance_after==null?"—":escapeHtml(walletMoney(row.balance_after))}</span></div>
+        </div>
+        <div class="kyc-notes"><strong>M-Pesa reference / receipt:</strong> ${escapeHtml(row.description||"No provider description recorded.")}</div>
+      </article>`;
+    }).join("");
+  }catch(e){
+    console.error("Load admin deposits:",e);
+    message.innerHTML=`<strong>${escapeHtml(e.message||"Could not load deposits.")}</strong>The owner wallet-ledger endpoint must be available for this account.`;
+  }
+}
+$("#refreshDeposits").addEventListener("click",loadDeposits);
+$("#depositSearch").addEventListener("keydown",event=>{if(event.key==="Enter")loadDeposits();});
+$("#depositSearch").addEventListener("input",()=>{clearTimeout(window.__tzDepositSearchTimer);window.__tzDepositSearchTimer=setTimeout(loadDeposits,350);});
+
 async function loadWithdrawals(){
   const token=localStorage.getItem("tradezoraAuthToken");
   if(!token){location.href="auth.html";return;}
@@ -687,11 +743,11 @@ $("#refreshKyc").addEventListener("click",loadKyc);
 $("#searchKyc").addEventListener("click",loadKyc);
 $("#kycStatusFilter").addEventListener("change",loadKyc);
 $("#kycSearch").addEventListener("keydown",event=>{if(event.key==="Enter")loadKyc();});
-$("#refreshBtn").addEventListener("click",()=>{verifyAdmin();loadStats();loadTradeOutcomeTotals();loadUsers();loadKyc();loadWithdrawals();loadTrades();});
+$("#refreshBtn").addEventListener("click",()=>{verifyAdmin();loadStats();loadTradeOutcomeTotals();loadUsers();loadKyc();loadDeposits();loadWithdrawals();loadTrades();});
 $("#refreshUsers").addEventListener("click",loadUsers);
 $("#userSearch").addEventListener("keydown",event=>{if(event.key==="Enter")loadUsers();});
 $("#userSearch").addEventListener("input",()=>{clearTimeout(window.__tzUserSearchTimer);window.__tzUserSearchTimer=setTimeout(loadUsers,350);});
-verifyAdmin();loadStats();loadTradeOutcomeTotals();loadUsers();loadKyc();loadWithdrawals();loadContractRates();loadRealTestFundsSettings();
+verifyAdmin();loadStats();loadTradeOutcomeTotals();loadUsers();loadKyc();loadDeposits();loadWithdrawals();loadContractRates();loadRealTestFundsSettings();
 loadRealTestContractRates();
 })();
 </script>
