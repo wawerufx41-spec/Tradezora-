@@ -413,7 +413,7 @@
       </div>
       <div class="money-modal-note">
         This deposits into your separate <strong>real-money USD account</strong>, not your demo balance.
-        Fixed rate: <strong>$1 = KSh 129.40</strong>. Minimum deposit is KSh 50 (about $0.39). Maximum $1,900.
+        Fixed rate: <strong>$1 = KSh 129.40</strong>. Minimum deposit is <strong>$5.00 (KSh 647)</strong>. Maximum $1,900.
       </div>
       <div class="money-account-balance">
         <span>Real-money balance (USD)</span>
@@ -421,13 +421,13 @@
       </div>
       <form id="mpesaDepositForm">
         <label class="money-field">Deposit amount (USD)
-          <input id="depositAmountUsd" type="number" min="0.39" max="1900" step="0.01" value="0.39" required>
+          <input id="depositAmountUsd" type="number" min="5" max="1900" step="0.01" value="5" required>
         </label>
         <label class="money-field">M-Pesa phone number
           <input id="depositPhone" type="tel" inputmode="tel" autocomplete="tel" placeholder="07XXXXXXXX or 2547XXXXXXXX" required>
         </label>
         <div class="money-conversion">
-          You will be prompted to pay: <strong id="depositKesPreview">KSh 50</strong><br>
+          You will be prompted to pay: <strong id="depositKesPreview">KSh 647</strong><br>
           The real-money account is credited only after the payment is confirmed by M-Pesa.
         </div>
         <button id="mpesaDepositSubmit" class="money-submit" type="submit">Send M-Pesa prompt</button>
@@ -1383,8 +1383,8 @@ document.addEventListener("DOMContentLoaded", () => {
     event.preventDefault();
     const amount = Number(depositAmountInput?.value);
     const phone = String(depositPhoneInput?.value || "").trim();
-    if (!Number.isFinite(amount) || amount < 0.39 || amount > 1900 || Math.round(amount * USD_TO_KES) < 50) {
-      showDepositFeedback("Enter at least $0.39 (KSh 50) and no more than $1,900.00 USD.", true);
+    if (!Number.isFinite(amount) || amount < 5 || amount > 1900 || Math.round(amount * USD_TO_KES) < 647) {
+      showDepositFeedback("Enter at least $5.00 (KSh 647) and no more than $1,900.00 USD.", true);
       return;
     }
     if (!phone) {
