@@ -459,7 +459,7 @@
   };
 })();
 </script>
-<script src="tradezora-engine.js?v=10"></script>
+<script src="tradezora-engine.js?v=11"></script>
   <script>
 document.addEventListener("DOMContentLoaded", () => {
 
@@ -2620,14 +2620,18 @@ document.addEventListener("DOMContentLoaded", () => {
     let pending = null;
     try { pending = JSON.parse(localStorage.getItem(REAL_TRADE_REQUEST_KEY) || "null"); } catch (_) {}
 
-    // A request ID can survive a lost browser response or page refresh.
-    // The backend refunds unresolved open trades after 30 seconds; keep a
-    // 90-second client grace period, then discard only this stale browser lock.
-    // The backend request ID remains idempotent, so a retry cannot double-debit.
+    // A request ID can survive an old page build, a lost response, or a refresh.
+    // The backend automatically refunds any still-open internal-engine trade
+    // after 30 seconds (with a 10-second sweep). Wait 45 seconds before releasing
+    // this browser lock so the server has time to settle or refund the old trade.
+    // Older builds may have stored no valid timestamp; treat that legacy lock as
+    // stale too, because it cannot be safely matched to the current trade settings.
     if (pending?.id) {
       const createdAt = Number(pending.createdAt || 0);
-      const ageMs = createdAt > 0 ? Date.now() - createdAt : 0;
-      if (createdAt > 0 && ageMs >= 90 * 1000) {
+      const ageMs = createdAt > 0 ? Date.now() - createdAt : Number.POSITIVE_INFINITY;
+      const invalidOrExpired = !Number.isFinite(createdAt) || createdAt <= 0 ||
+        ageMs >= 45 * 1000 || ageMs < -5 * 60 * 1000;
+      if (invalidOrExpired) {
         try { localStorage.removeItem(REAL_TRADE_REQUEST_KEY); } catch (_) {}
         pending = null;
       }
