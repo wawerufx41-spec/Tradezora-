@@ -2772,6 +2772,12 @@ document.addEventListener("DOMContentLoaded", () => {
       const response = await fetch(`${api}/api/sandbox/trades/open`, { method:"POST", headers:{"Content-Type":"application/json","Authorization":`Bearer ${token}`,"Accept":"application/json"}, body:JSON.stringify({contract:tradeContract,type,digit:tradeDigit,stake:tradeStake,client_request_id:clientRequestId}) });
       const data = await response.json().catch(()=>({}));
       if (!response.ok || !data.success || !data.trade?.id) {
+        // A definite client-side rejection means no new trade was accepted.
+        // Clear this browser lock so the user is not trapped behind a stale ID.
+        // Keep it for server/network failures where acceptance may be uncertain.
+        if (response.status >= 400 && response.status < 500 && !data.alreadyProcessed) {
+          clearPendingRealTradeOpenRequestId(clientRequestId);
+        }
         if (data.alreadyProcessed) {
           clearPendingRealTradeOpenRequestId(clientRequestId);
           await Promise.all([refreshSandboxBalance(), refreshActiveRealBalance()]);
