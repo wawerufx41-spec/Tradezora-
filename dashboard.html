@@ -1068,9 +1068,84 @@ document.addEventListener("DOMContentLoaded", () => {
     if (accountMode !== "real" || document.visibilityState !== "visible") return;
     refreshActiveRealBalance();
     refreshSandboxBalance();
+    syncRealTradesFromServer();
     if (depositModal?.classList.contains("open")) loadRealAccountAndDeposits();
     if (withdrawModal?.classList.contains("open")) loadWithdrawBalance();
   }, 15000);
+
+  // The server database is authoritative for real-account trades. Browser storage
+  // is only a cache; this refresh makes Positions and History consistent across devices.
+  let realTradesSyncInFlight = false;
+  async function syncRealTradesFromServer() {
+    if (accountMode !== "real" || realTradesSyncInFlight) return;
+    const token = localStorage.getItem("tradezoraAuthToken") || localStorage.getItem("session_token") || localStorage.getItem("sessionToken");
+    if (!token) return;
+    realTradesSyncInFlight = true;
+    try {
+      const response = await fetch(`${PAYMENT_API_BASE}/api/sandbox/trades`, {
+        headers: { "Accept": "application/json", "Authorization": `Bearer ${token}` },
+        cache: "no-store"
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.success !== true || data.sandbox_only !== true || !Array.isArray(data.trades)) {
+        throw new Error(data.error || `Trade sync failed (${response.status}).`);
+      }
+      const serverTrades = data.trades;
+      const nextPositions = [];
+      const nextHistory = [];
+      for (const trade of serverTrades) {
+        const serverTradeId = Number(trade.id);
+        if (!Number.isFinite(serverTradeId)) continue;
+        const contract = String(trade.contract_type || "even").toLowerCase();
+        const type = String(trade.trade_type || "").toUpperCase();
+        const openedAt = trade.opened_at ? new Date(trade.opened_at).getTime() : Date.now();
+        const base = {
+          id: `sandbox-${serverTradeId}`, serverTradeId, accountMode: "real",
+          fundingSource: trade.funding_source || "test", type, contract,
+          stake: Number(trade.stake || 0), digit: Number(trade.barrier_digit || 0),
+          mode: "MANUAL", openedAt: Number.isFinite(openedAt) ? openedAt : Date.now()
+        };
+        if (trade.status === "open") {
+          nextPositions.push({ ...base, settleAt: base.openedAt + 5000 });
+        } else if (trade.status === "settled" || trade.status === "cancelled") {
+          const won = trade.won === null || trade.won === undefined ? null : Boolean(trade.won);
+          const settledAt = trade.settled_at ? new Date(trade.settled_at).getTime() : Date.now();
+          nextHistory.push({
+            ...base, finalDigit: trade.final_digit === null ? null : Number(trade.final_digit),
+            win: won, profit: trade.profit === null ? 0 : Number(trade.profit),
+            status: trade.status, settlementStatus: trade.status === "cancelled" ? "unsettled" : "settled",
+            stakeRefunded: trade.status === "cancelled", settledAt: Number.isFinite(settledAt) ? settledAt : Date.now()
+          });
+        }
+      }
+      positions = nextPositions;
+      history = nextHistory.sort((a, b) => a.serverTradeId - b.serverTradeId).slice(-100);
+      saveTradeState();
+      if (data.balances) {
+        const real = Number(data.balances.real);
+        const test = Number(data.balances.test);
+        if (Number.isFinite(real) && real >= 0) { realBalance = real; realBalanceLoadStatus = "loaded"; }
+        if (Number.isFinite(test) && test >= 0) { sandboxBalance = test; sandboxBalanceLoadStatus = "loaded"; }
+      }
+      // Only clear a pending request when the server has a definitive record
+      // for that request ID. Never discard an uncertain request just on timeout.
+      try {
+        const pending = JSON.parse(localStorage.getItem(REAL_TRADE_REQUEST_KEY) || "null");
+        if (pending?.id && serverTrades.some(t => String(t.client_request_id || "") === String(pending.id))) {
+          clearPendingRealTradeOpenRequestId(pending.id);
+        }
+      } catch (_) {}
+      wins = history.filter(t => t.win === true).length;
+      losses = history.filter(t => t.win === false).length;
+      pnl = history.reduce((sum, t) => sum + (t.win === true ? Number(t.profit || 0) : t.win === false ? -Number(t.stake || 0) : 0), 0);
+      renderBalance();
+      renderLists();
+    } catch (error) {
+      console.warn("Real-account trade synchronization failed:", error.message);
+    } finally {
+      realTradesSyncInFlight = false;
+    }
+  }
 
   // Test funds remain in their own non-withdrawable wallet, but are included
   // in the combined Real + Test Funds amount shown in the dashboard header.
@@ -1121,6 +1196,7 @@ document.addEventListener("DOMContentLoaded", () => {
       toast("REAL account selected. Header shows real balance plus test funds; deposits and withdrawals use genuine funds only.");
       refreshActiveRealBalance();
       refreshSandboxBalance();
+      syncRealTradesFromServer();
     } else {
       toast("DEMO account selected.");
     }
@@ -3497,6 +3573,7 @@ document.addEventListener("DOMContentLoaded", () => {
   renderLists();
 
   renderBalance();
+  if (accountMode === "real") syncRealTradesFromServer();
 
   recordCurrentDigit();
   generateProbabilities();
